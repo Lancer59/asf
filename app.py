@@ -49,17 +49,7 @@ MESSAGES = RUNNER_MESSAGES
 
 
 def _has_matching_approved_skill(text: str) -> bool:
-    terms = set(re.findall(r"[a-z0-9]+", text.lower()))
-    for item in skills.list_skills(status="approved"):
-        metadata = item.get("metadata", {})
-        skill_terms = set(re.findall(r"[a-z0-9]+", " ".join([
-            item.get("name", ""), *metadata.get("tags", [])
-        ]).lower()))
-        # One distinctive domain tag (e.g. "json") is enough to avoid
-        # repeatedly offering a skill the user has already approved.
-        if terms & skill_terms:
-            return True
-    return False
+    return bool(skills.search_skills(text, status="approved", limit=1))
 
 
 def _active_skill_session_reply(message: str) -> str | None:

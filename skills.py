@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+from difflib import SequenceMatcher
 import shutil
 import sqlite3
 import subprocess
@@ -124,13 +125,83 @@ def _record(row: sqlite3.Row) -> dict:
     return d
 
 
-def list_skills(q: str = "", status: str = "") -> list[dict]:
+_SEARCH_STOPWORDS = {"a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "how", "i", "in", "is", "it", "me", "of", "on", "or", "please", "that", "the", "this", "to", "with"}
+_SEARCH_SYNONYMS = {
+    "check": {"validate", "verify", "inspect", "test"},
+    "convert": {"transform", "change", "translate"},
+    "create": {"generate", "build", "make"},
+    "extract": {"parse", "read", "retrieve"},
+    "summarize": {"summary", "digest", "brief"},
+    "search": {"find", "lookup", "locate"},
+}
+_SYNONYM_GROUPS = [{word, *synonyms} for word, synonyms in _SEARCH_SYNONYMS.items()]
+
+
+def _search_tokens(text: str) -> set[str]:
+    tokens = set(re.findall(r"[a-z0-9]+", text.lower())) - _SEARCH_STOPWORDS
+    normalized = set()
+    for token in tokens:
+        if len(token) > 4 and token.endswith("ies"):
+            token = token[:-3] + "y"
+        elif len(token) > 4 and token.endswith("ing"):
+            token = token[:-3]
+        elif len(token) > 3 and token.endswith("s") and not token.endswith("ss"):
+            token = token[:-1]
+        normalized.add(token)
+    return normalized
+
+
+def _skill_search_score(query: str, record: dict) -> float:
+    content = record.get("content", {})
+    metadata = record.get("metadata", {})
+    fields = [
+        (record.get("name", ""), 4.0),
+        (" ".join(metadata.get("tags", [])), 3.0),
+        (record.get("description", ""), 2.0),
+        (" ".join(str(content.get(key, "")) for key in ("instructions", "expected_output", "category")), 1.0),
+    ]
+    query_tokens = _search_tokens(query)
+    if not query_tokens:
+        return 0.0
+    best = 0.0
+    for text, weight in fields:
+        field_tokens = _search_tokens(text)
+        matched = set()
+        for term in query_tokens:
+            if term in field_tokens:
+                matched.add(term)
+                continue
+            if any(term in group and field_tokens.intersection(group) for group in _SYNONYM_GROUPS):
+                matched.add(term)
+                continue
+            if any(SequenceMatcher(None, term, word).ratio() >= 0.86 for word in field_tokens if min(len(term), len(word)) >= 5):
+                matched.add(term)
+        coverage = len(matched) / len(query_tokens)
+        score = weight * coverage
+        if query.lower().strip() in text.lower():
+            score += weight
+        best = max(best, score)
+    return best
+
+
+def search_skills(q: str = "", status: str = "", limit: int | None = None) -> list[dict]:
+    """Rank local skill records by lexical relevance with lightweight synonym/fuzzy matching."""
     with connect() as conn:
         rows = conn.execute("SELECT * FROM skills ORDER BY updated_at DESC").fetchall()
     records = [_record(r) for r in rows]
-    query = q.strip().lower()
-    return [r for r in records if (not status or r["status"] == status) and
-            (not query or query in (r["name"] + " " + r["description"] + " " + " ".join(r["metadata"].get("tags", []))).lower())]
+    records = [r for r in records if not status or r["status"] == status]
+    query = q.strip()
+    if query:
+        records = [( _skill_search_score(query, record), index, record) for index, record in enumerate(records)]
+        records = [record for score, _, record in sorted(records, key=lambda item: (-item[0], item[1])) if score > 0]
+    if limit is not None:
+        records = records[:limit]
+    return records
+
+
+def list_skills(q: str = "", status: str = "") -> list[dict]:
+    """Backward-compatible library listing, now relevance-ranked for queries."""
+    return search_skills(q, status)
 
 
 def get_skill(slug: str) -> dict | None:

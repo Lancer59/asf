@@ -635,10 +635,14 @@ def create_agent(workspace: str = "runner"):
             logger.info("skill_draft_storage_payload draft_id=%s payload=%s", draft["id"], _diagnostic_payload(draft))
             return f"Draft created: {draft['skill']['name']} (id {draft['id']}). Do not call this tool again; present the proposal to the user."
 
-        def list_approved_skills() -> str:
-            """List approved skill names, purposes, slugs, and input definitions."""
+        def list_approved_skills(task: str = "") -> str:
+            """Find approved skills relevant to the task and return their contracts."""
             summaries = []
-            for item in skills.list_skills(status="approved"):
+            if getattr(skills, "search_skills", None) is not None and getattr(skills.list_skills, "__module__", "") == "skills":
+                matches = skills.search_skills(task, status="approved", limit=8)
+            else:
+                matches = skills.list_skills(status="approved")
+            for item in matches:
                 content = item.get("content", {})
                 summaries.append({"slug": item["slug"], "name": item["name"], "description": item["description"],
                                   "skill_type": content.get("skill_type", "instruction"), "inputs": content.get("inputs", {}),
@@ -681,7 +685,7 @@ def create_agent(workspace: str = "runner"):
                 "You are Skill Runner, a task-execution assistant. Answer simple greetings directly without tools. "
                 "Use approved skills for tasks when their purpose plausibly matches; ground claims about skill execution in the returned result. "
                 "Use web_search only for current facts or explicit research requests. "
-                "Search approved skills only when the user's task plausibly matches a reusable capability; do not list skills for every request. "
+                "Search approved skills only when the user's task plausibly matches a reusable capability; do not list skills for every request. Pass task text to list_approved_skills for relevance-ranked results. "
                 "When a relevant approved Python/hybrid skill exists, run it with the user's actual inputs and base claims on its returned result. "
                 "Follow the skill's documented instructions and input/output contract; pass required inputs and report its returned value clearly. "
                 "For instruction skills, follow their instructions. Never claim code ran unless that tool returned success. "

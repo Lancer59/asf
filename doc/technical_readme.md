@@ -210,7 +210,7 @@ The agent receives approved `SKILL.md` files through a virtual `/skills/approved
 
 `execute_approved_skill(slug, inputs)` checks that the record exists, is approved, and has type `python` or `hybrid`. It then delegates to `skills.test_code()` and packages the result for the tool response. Instruction-only skills are supplied as instructions and are not passed to the Python runner.
 
-Matching for duplicate-suggestion suppression is intentionally simple: lowercased words in the request are compared with the approved skill name and metadata tags. Any shared term currently suppresses a new offer; this is not semantic retrieval and can produce both false positives and false negatives.
+Duplicate-suggestion suppression now asks the shared local skill search for the top relevant approved result. The scorer uses token overlap, small synonym groups, fuzzy token similarity, and weighted name/tag/description/instruction fields. It needs no embedding model or vector service; it is a lightweight relevance approximation and can still miss conceptual matches or produce weak matches for vague queries.
 
 ## 6. Skill lifecycle and persistence
 
@@ -248,7 +248,7 @@ Tables are created in `skills.connect()` using `CREATE TABLE IF NOT EXISTS`:
 | `audit` | Governance and lifecycle actions. | Optional slug, action, JSON detail, timestamp. |
 | `executions` | Python runner outcomes. | Optional slug, source hash, success, output, error, duration, timestamp. |
 
-`skills.get_skill()` joins the current row with ordered version history and up to 30 recent audit entries through separate queries. `list_skills()` loads records then filters in Python by status and case-insensitive substring across name, description, and tags. There are no foreign-key constraints or explicit migration/version framework at present.
+`skills.get_skill()` joins the current row with ordered version history and up to 30 recent audit entries through separate queries. `search_skills()` loads records, filters by status, and ranks non-empty queries in Python using weighted token overlap across name, tags, description, and instructions. Small synonym groups and fuzzy token matching help with basic paraphrases; empty queries retain newest-first ordering. `list_skills()` preserves the API used by the UI and delegates to this ranked search. There are no foreign-key constraints or explicit migration/version framework at present.
 
 ### Filesystem and database consistency
 
@@ -375,5 +375,5 @@ The current implementation intentionally favors a small, inspectable local appli
 | Skill storage | SQLite records plus Agent Skills Markdown/code folders. | Human-readable instructions and queryable history; filesystem/DB consistency must be managed. |
 | Chat/draft persistence | Process memory. | No transcript retention and easy local operation; restart loss and no session isolation. |
 | Python execution | Docker container by default, or a local child Python process when configured. | Docker applies container restrictions. Local mode supports Windows APIs and installed programs but runs with the current account permissions and is not isolated. |
-| Retrieval | Metadata and substring matching. | Transparent and dependency-light; weaker recall/precision than semantic retrieval. |
+| Retrieval | Local relevance ranking over skill metadata and instructions using token overlap, synonyms, fuzzy matching, and field weights. | No embedding model or vector service; limited conceptual understanding and no measured relevance benchmark. |
 

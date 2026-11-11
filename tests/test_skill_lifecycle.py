@@ -55,6 +55,20 @@ def test_instruction_promotion_persists_searchable_record_version_and_spec_doc(i
     assert skills.approved_skill_files()["/skills/approved/json-validator/SKILL.md"]["content"] == doc
 
 
+def test_search_skills_ranks_related_terms_without_embeddings(isolated_project):
+    for name, description, tags in [
+        ("JSON Validator", "Check and verify JSON documents", ["json", "validation"]),
+        ("Meeting Summarizer", "Create concise meeting digests", ["meetings", "summary"]),
+    ]:
+        draft = skills.propose_skill(f"Create {name}")
+        draft["skill"] = {**_candidate(name), "description": description, "tags": tags}
+        skills.promote(draft)
+
+    assert skills.search_skills("verify a JSON file", status="approved")[0]["name"] == "JSON Validator"
+    assert skills.search_skills("make a short digest of meeting notes", status="approved")[0]["name"] == "Meeting Summarizer"
+    assert skills.search_skills("ocean tides", status="approved") == []
+
+
 def test_repromotion_increments_version_and_preserves_creation_time(isolated_project):
     first = skills.propose_skill("first")
     first["skill"] = _candidate()

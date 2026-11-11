@@ -90,7 +90,7 @@ asf/
 
 ## Current scope and evaluation
 
-The prototype includes version lineage, governance events, approved-skill retrieval by metadata/text, execution records and test source hashes. Retrieval is deliberately local and lexical/metadata-based in this first runnable build; no hosted vector database or embedding service is included. The app does not claim that a generated capability is correct because it parses or because an agent proposed it. Review and passing validation are required before promotion.
+The prototype includes version lineage, governance events, approved-skill retrieval by local relevance ranking over skill metadata and instructions, execution records and test source hashes. Search uses token overlap, lightweight synonym/fuzzy matching, and field weights; it does not require an embedding model, hosted vector database, or external search service. It is a basic lexical relevance approximation, not model-based semantic understanding. The app does not claim that a generated capability is correct because it parses or because an agent proposed it. Review and passing validation are required before promotion.
 
 The research comparison should run the same fixed task set against (A) the baseline model without approved ASF skills and (B) ASF with selected approved skills. Record provider/model, task rubric, retrieval relevance, task success, model/tool usage where exposed, wall-clock latency, validation effort, skill-version regression outcomes and tool failures. Keep the task set and scoring rubric with the eventual evaluation report; no performance improvement is claimed until this is measured.
 
