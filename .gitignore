@@ -1,7 +1,9 @@
 .venv
 .env
+credentials.local.json
 __pycache__/
 .uv-cache/
 .pytest_cache/
 data/logs/
 .codex/
+credentials.local.json

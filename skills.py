@@ -23,6 +23,8 @@ import yaml
 ROOT = Path(__file__).resolve().parent
 DB_PATH = ROOT / "data" / "skills.sqlite"
 APPROVED = ROOT / "skills" / "approved"
+PLACEHOLDERS_PATH = ROOT / "credentials.json"
+SECRETS_PATH = ROOT / "credentials.local.json"
 DRAFTS: dict[str, dict] = {}
 MAX_OUTPUT = 20000
 logger = logging.getLogger("asf.skills")
@@ -50,6 +52,31 @@ def _local_runner_environment() -> dict[str, str]:
         "PROGRAMFILES(X86)", "HOMEDRIVE", "HOMEPATH", "USERNAME", "USERDOMAIN",
     }
     return {key: value for key, value in os.environ.items() if key.upper() in allowed}
+
+
+def load_credential_values() -> dict[str, str]:
+    """Resolve placeholder names to user-supplied local values at runtime."""
+    values: dict[str, str] = {}
+    for path in (PLACEHOLDERS_PATH, SECRETS_PATH):
+        if not path.exists():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Could not read credential configuration {path.name}: {type(exc).__name__}.") from exc
+        if not isinstance(data, dict):
+            raise ValueError(f"Credential configuration {path.name} must contain a JSON object.")
+        entries = data.get("credentials", data)
+        if not isinstance(entries, dict):
+            raise ValueError(f"The credentials field in {path.name} must be a JSON object.")
+        for name, entry in entries.items():
+            if isinstance(entry, dict):
+                value = entry.get("value", entry.get("placeholder", ""))
+            else:
+                value = entry
+            if value is not None and str(value) and not str(value).startswith("THIS_IS_A_"):
+                values[str(name)] = str(value)
+    return values
 
 
 def now() -> str:
@@ -114,6 +141,7 @@ def skill_doc(skill: dict) -> str:
             "",
             "## Executable contract",
             "The Python implementation must expose `run(inputs: dict)` and return the result. Helper functions are allowed, but `run` must call them as needed. Do not use `main()` or printed text as the skill result.",
+            "Runtime credentials are available through `from credentials import get_credential, CREDENTIALS` or directly as `get_credential(name)` and `CREDENTIALS`. Never hardcode credentials in source or ask users to put secrets in skill inputs.",
         ])
     return "---\n" + yaml.safe_dump(front, sort_keys=False).strip() + "\n---\n\n" + "\n".join(body) + "\n"
 
@@ -314,11 +342,24 @@ def test_code(code: str, inputs: dict, slug: str | None = None) -> dict:
     with tempfile.TemporaryDirectory(prefix="asf-skill-", dir=sandbox_root) as folder:
         work = Path(folder)
         (work / "skill.py").write_text(code, encoding="utf-8")
-        (work / "inputs.json").write_text(json.dumps(inputs), encoding="utf-8")
-        runner = """import contextlib, io, json, runpy, sys
-ns = runpy.run_path(sys.argv[1])
+        credential_values = load_credential_values()
+        (work / "inputs.json").write_text(json.dumps({"inputs": inputs, "credentials": credential_values}), encoding="utf-8")
+        runner = """import contextlib, io, json, runpy, sys, types
 with open(sys.argv[2], encoding='utf-8') as input_file:
-    inputs = json.load(input_file)
+    config = json.load(input_file)
+inputs = config.get('inputs', {})
+credentials = config.get('credentials', {})
+def get_credential(name):
+    if name not in credentials:
+        raise KeyError('Credential is not configured: ' + str(name))
+    return credentials[name]
+credential_module = types.ModuleType('credentials')
+credential_module.get_credential = get_credential
+credential_module.CREDENTIALS = credentials
+sys.modules['credentials'] = credential_module
+ns = runpy.run_path(sys.argv[1])
+ns['get_credential'] = get_credential
+ns['CREDENTIALS'] = credentials
 captured_out, captured_err = io.StringIO(), io.StringIO()
 try:
     run = ns.get('run')
@@ -446,6 +487,28 @@ def deprecate(slug: str) -> dict | None:
         conn.execute("INSERT INTO audit(slug,action,detail,created_at) VALUES(?,?,?,?)", (slug, "deprecated", "{}", now()))
     logger.info("skill_deprecated slug=%s", slug)
     return get_skill(slug)
+
+
+def delete_deprecated(slug: str) -> bool | None:
+    """Permanently remove a deprecated skill and its persisted artifacts."""
+    folder = APPROVED / slug
+    with connect() as conn:
+        row = conn.execute("SELECT status FROM skills WHERE slug=?", (slug,)).fetchone()
+        if not row:
+            return None
+        if row["status"] != "deprecated":
+            return False
+        conn.execute(
+            "INSERT INTO audit(slug,action,detail,created_at) VALUES(?,?,?,?)",
+            (slug, "deleted", "{}", now()),
+        )
+        conn.execute("DELETE FROM executions WHERE slug=?", (slug,))
+        conn.execute("DELETE FROM versions WHERE slug=?", (slug,))
+        conn.execute("DELETE FROM skills WHERE slug=?", (slug,))
+    if folder.exists():
+        shutil.rmtree(folder)
+    logger.info("deprecated_skill_deleted slug=%s", slug)
+    return True
 
 
 def approved_skill_directories() -> list[str]:

@@ -188,14 +188,26 @@ async function loadSkills() {
   catch(error){$('#skill-list').innerHTML=`<p class="subtle">Could not load skills: ${esc(error.message)}</p>`;return}
   $('#skill-count').textContent=state.skills.filter(s=>s.status==='approved').length;
   $('#empty-skills').classList.toggle('hidden',state.skills.length>0);
-  $('#skill-list').innerHTML=state.skills.map(skill=>`<div class="skill-card ${state.selected===skill.slug?'selected':''}" data-slug="${esc(skill.slug)}"><div class="skill-card-top"><strong>${esc(skill.name)}</strong><span class="status-pill ${esc(skill.status)}">${esc(skill.status)}</span><span class="version">v${skill.version}</span></div><p>${esc(skill.description)}</p></div>`).join('');
-  $$('.skill-card').forEach(card=>card.onclick=()=>showSkill(card.dataset.slug));
+  $('#skill-list').innerHTML=state.skills.map(skill=>`<div class="skill-card ${state.selected===skill.slug?'selected':''}" data-slug="${esc(skill.slug)}"><div class="skill-card-top"><strong>${esc(skill.name)}</strong><span class="status-pill ${esc(skill.status)}">${esc(skill.status)}</span><span class="version">v${skill.version}</span></div><p>${esc(skill.description)}</p>${skill.status==='deprecated'?'<button type="button" class="button button-danger" data-delete-skill>Delete skill</button>':''}</div>`).join('');
+  $$('.skill-card').forEach(card=>{
+    card.onclick=e=>{if(e.target.closest('[data-delete-skill]'))return;showSkill(card.dataset.slug)};
+    $('[data-delete-skill]',card)?.addEventListener('click',e=>{e.stopPropagation();deleteDeprecatedSkill(card.dataset.slug,card.querySelector('strong').textContent)});
+  });
+}
+
+async function deleteDeprecatedSkill(slug,name){
+  if(!confirm(`Permanently delete “${name}”? This removes its versions and skill files.`))return;
+  try{
+    await api(`/api/skills/${encodeURIComponent(slug)}`,{method:'DELETE'});
+    if(state.selected===slug){state.selected=null;$('#skill-detail').innerHTML='<div class="detail-placeholder"><div class="placeholder-icon">✳</div><span class="eyebrow">SKILL DETAILS</span><h3>Choose a capability</h3><p>Review its instructions, inputs, validation evidence and version history.</p></div>'}
+    await loadSkills();
+  }catch(error){alert(error.message)}
 }
 
 async function showSkill(slug) {
   state.selected=slug; await loadSkills();
   const s=await api(`/api/skills/${encodeURIComponent(slug)}`); const d=s.content||{};
-  $('#skill-detail').innerHTML=`<div class="detail-head"><div><span class="eyebrow">${esc(d.category||'GENERAL')} · ${esc(d.skill_type||'instruction')}</span><h2>${esc(s.name)}</h2><p>${esc(s.description)}</p></div><div class="detail-actions"><button class="button" id="edit-current">Edit revision</button><button class="button" id="test-current">Run test</button>${s.status==='approved'?'<button class="button danger" id="deprecate-current">Deprecate</button>':''}</div></div>
+  $('#skill-detail').innerHTML=`<div class="detail-head"><div><span class="eyebrow">${esc(d.category||'GENERAL')} · ${esc(d.skill_type||'instruction')}</span><h2>${esc(s.name)}</h2><p>${esc(s.description)}</p></div><div class="detail-actions"><button class="button" id="edit-current">Edit revision</button><button class="button" id="test-current">Run test</button>${s.status==='approved'?'<button class="button danger" id="deprecate-current">Deprecate</button>':''}${s.status==='deprecated'?'<button class="button button-danger" id="delete-current">Delete skill</button>':''}</div></div>
     <div class="detail-section"><div class="kv-grid"><div class="kv"><span>Status</span><strong>${esc(s.status)}</strong></div><div class="kv"><span>Current version</span><strong>v${s.version}</strong></div><div class="kv"><span>Last execution</span><strong>${esc(s.last_execution||'Not run')}</strong></div><div class="kv"><span>Updated</span><strong>${esc(new Date(s.updated_at).toLocaleString())}</strong></div></div></div>
     <div class="detail-section"><h3>Instructions</h3><pre>${esc(d.instructions||'No additional instructions.')}</pre></div>
     ${d.code?`<div class="detail-section"><h3>Reviewed Python source</h3><pre>${esc(d.code)}</pre></div>`:''}
@@ -204,6 +216,7 @@ async function showSkill(slug) {
     <div class="detail-section"><h3>Version history</h3>${(s.history||[]).map(v=>`<div class="history-item"><strong>v${v.version} · ${esc(v.note)}</strong><small>${esc(v.actor)} · ${esc(new Date(v.changed_at).toLocaleString())}</small></div>`).join('')||'<p>No revisions yet.</p>'}</div>
     <div class="detail-section"><h3>Lifecycle audit</h3><pre>${esc(JSON.stringify(s.audit||[],null,2))}</pre></div><div id="detail-result"></div>`;
   $('#deprecate-current')?.addEventListener('click',async()=>{await api(`/api/skills/${slug}/deprecate`,{method:'POST'});showSkill(slug)});
+  $('#delete-current')?.addEventListener('click',()=>deleteDeprecatedSkill(slug,s.name));
   $('#test-current')?.addEventListener('click',async()=>{
     const inputs=prompt('Test inputs as JSON',JSON.stringify({user_input:''})); if(inputs===null)return;
     try{const result=await api(`/api/skills/${slug}/test`,{method:'POST',body:JSON.stringify({skill:{},inputs:JSON.parse(inputs)})});$('#detail-result').innerHTML=`<div class="test-result ${result.success?'':'fail'}">${esc(JSON.stringify(result,null,2))}</div>`}catch(e){$('#detail-result').innerHTML=`<div class="test-result fail">${esc(e.message)}</div>`}

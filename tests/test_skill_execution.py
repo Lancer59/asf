@@ -53,6 +53,7 @@ def test_test_code_rejects_main_or_print_only_source_without_docker(monkeypatch)
 
 def test_test_code_reports_missing_docker_and_hash(monkeypatch):
     code = "def run(inputs): return inputs"
+    monkeypatch.setenv("ASF_SANDBOX_BACKEND", "docker")
     monkeypatch.setattr(skills.shutil, "which", lambda _: None)
     result = skills.test_code(code, {"x": 1})
     assert result["status"] == "sandbox_unavailable"
@@ -159,6 +160,17 @@ def test_test_code_local_backend_runs_python_without_checking_docker(monkeypatch
     assert calls["kwargs"]["env"].get("PATH") == __import__("os").environ.get("PATH")
     assert "OPENAI_API_KEY" not in calls["kwargs"]["env"]
     assert calls["kwargs"]["timeout"] == 15
+
+
+def test_credentials_import_is_available_at_module_load_and_run_time(monkeypatch, isolated_project):
+    monkeypatch.setenv("ASF_SANDBOX_BACKEND", "local")
+    monkeypatch.setattr(skills, "load_credential_values", lambda: {"API_USERNAME": "alice", "API_PASSWORD": "secret"})
+    source = "from credentials import get_credential, CREDENTIALS\nUSERNAME = get_credential('API_USERNAME')\ndef run(inputs):\n    return {'username': USERNAME, 'password': CREDENTIALS['API_PASSWORD']}"
+
+    result = skills.test_code(source, {})
+
+    assert result["success"] is True
+    assert result["return_value"] == {"username": "alice", "password": "secret"}
 
 
 def test_test_code_invalid_backend_fails_closed_without_execution(monkeypatch):

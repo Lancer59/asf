@@ -707,6 +707,16 @@ def deprecate_skill(slug: str):
     return result
 
 
+@app.delete("/api/skills/{slug}")
+def delete_skill(slug: str):
+    result = skills.delete_deprecated(slug)
+    if result is None:
+        raise HTTPException(404, "Skill not found")
+    if result is False:
+        raise HTTPException(409, "Only deprecated skills can be deleted")
+    return {"status": "deleted", "slug": slug}
+
+
 @app.get("/api/skills/drafts/{draft_id}")
 def get_draft(draft_id: str):
     draft = skills.DRAFTS.get(draft_id)

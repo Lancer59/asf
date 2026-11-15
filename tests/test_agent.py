@@ -100,6 +100,11 @@ def test_python_proposal_tests_match_run_inputs_and_return_shape():
     assert any("undeclared names: undeclared" in issue for issue in issues)
 
 
+def test_credentials_virtual_module_is_supported_for_python_skills():
+    code = "from credentials import get_credential, CREDENTIALS\ndef run(inputs):\n    return {'ok': bool(get_credential('API_KEY'))}"
+    assert agent._python_source_issues(code) == []
+
+
 def test_reusable_skill_proposal_uses_request_specific_name_and_model_candidate():
     draft = agent._skill_proposal("Create a skill for checking logs")
     assert draft["skill"]["name"] == "Log Checker"
@@ -206,7 +211,8 @@ def test_create_agent_configures_compatible_model_and_registers_tools(monkeypatc
     assert {tool.__name__ for tool in options["tools"]} == {
         "list_approved_skills", "run_approved_skill"
     }
-    assert "do not list skills for every request" in options["system_prompt"]
+    assert "your first action MUST be calling list_approved_skills" in options["system_prompt"]
+    assert "Never tell the user what information a skill needs until you have checked the approved skills" in options["system_prompt"]
     assert "Never claim code ran unless that tool returned success" in options["system_prompt"]
 
 
