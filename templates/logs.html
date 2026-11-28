@@ -8,6 +8,10 @@
   <title>ASF · Logs</title>
   <style>
     :root{color-scheme:dark;--bg:#0a0d12;--panel:#111720;--panel2:#151e29;--border:#263241;--text:#e6edf5;--muted:#93a2b5;--teal:#64d9bd;--red:#ff8585;--amber:#ffcc72}
+    :root[data-theme="light"]{color-scheme:light;--bg:#f4f7f8;--panel:#fff;--panel2:#edf2f4;--border:#d3dde1;--text:#1b2930;--muted:#5d6d75;--teal:#087b65;--red:#b4232e;--amber:#805600}
+    :root[data-theme="light"] .warning{background:#fff8e9;border-color:#e4c98f;color:#704b1b}
+    :root[data-theme="light"] tr:nth-child(even){background:#f7f9fa}
+    .theme-toggle{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--border);border-radius:8px;padding:9px 12px;cursor:pointer}
     *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
     a{color:var(--teal)}.shell{max-width:1440px;margin:auto;padding:28px}
     header{display:flex;justify-content:space-between;align-items:center;gap:20px;border-bottom:1px solid var(--border);padding-bottom:20px}
@@ -38,6 +42,7 @@
       <div><div class="eyebrow">AGENT SKILL FOUNDRY / DIAGNOSTICS</div><h1>Application logs</h1><div class="meta">Request, agent, tool, sandbox, and skill lifecycle events</div></div>
       <div class="actions">
         <a class="button" href="/">Back to chat</a>
+        <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch to light theme">☀ Light</button>
         <button id="refresh" type="button">Refresh</button>
         <button id="download" type="button" disabled>Download HTML snapshot</button>
       </div>
@@ -263,5 +268,6 @@
     $('#limit').addEventListener('change', async () => { try { await loadSelectedFile(); } catch(error) { $('#status').textContent=error.message; } });
     refresh();
   </script>
+  <script src="/static/theme.js?v=1" defer></script>
 </body>
 </html>
