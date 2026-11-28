@@ -256,6 +256,8 @@ Promotion writes the approved Markdown/code files before persisting SQLite recor
 
 ## 7. Python skill sandbox
 
+The project-level `credentials.json` defines names and placeholder values for reusable skill credentials. `credentials.local.json` is an optional, Git-ignored local override containing actual values. At test and approved execution time, `skills.test_code()` loads the mappings and makes them available in the isolated runner as `get_credential(name)` and `CREDENTIALS`. Values matching the `THIS_IS_A_` placeholder convention are treated as unconfigured. Missing names raise a clear `KeyError` inside the skill. Skill source, input contracts, and tests should store credential names/references only; choose Basic Auth, bearer tokens, API key headers, or another requested method in the skill implementation.
+
 `ASF_SANDBOX_BACKEND` selects the execution backend (`docker` or `local`; default `docker`). Both modes run skill source in a child process, invoke the synchronous `run(inputs)` entry point, capture its return value and prints, enforce a 15-second timeout, validate a JSON-serializable result, hash the source, and record attempted executions in SQLite.
 
 Docker mode writes the source and inputs under `data/sandbox`, then invokes `python:3.12-alpine` with Docker's default network, a read-only root/source mount, non-root UID, memory/CPU/process limits, dropped Linux capabilities, no-new-privileges, and a restricted temporary filesystem. Docker Desktop/Engine must be installed and available; the image must be present or obtainable by Docker.
@@ -287,6 +289,7 @@ Payload models are declared in `app.py`. FastAPI/Pydantic performs JSON parsing 
 | `POST /api/skills/{slug}/agent-revision` | Generate an unsaved structured proposal from user feedback and the current/proposed content; skill name/slug identity is preserved. |
 | `POST /api/skills/{slug}/test` | Test executable source or return instruction-only ready status. |
 | `POST /api/skills/{slug}/deprecate` | Mark skill deprecated. |
+| `DELETE /api/skills/{slug}` | Permanently delete a deprecated skill and its versions, executions, and approved files; other statuses return `409`. |
 | `POST /api/skills/drafts` | Prepare a skill draft from `{message}`. |
 | `GET /api/skills/drafts/{draft_id}` | Fetch an in-memory draft. |
 | `PUT /api/skills/drafts/{draft_id}` | Update draft skill fields. |
@@ -315,7 +318,7 @@ Applying a proposal uses `PATCH /api/skills/{slug}` with `{ "content": ..., "inp
 - Displays model/tool activity in a collapsed-by-default expandable `<details>` panel on the relevant assistant response. Tool inputs and clipped outputs are rendered as escaped text, and verbose skill proposal payloads are summarized in the activity view.
 - Keep the selected model profile in sync through the shared configuration API and clear only their own server-side volatile transcript.
 
-Foundry additionally displays draft cards with editable fields, test input, test history, feedback/revision controls, reject, and accept actions, and provides the persistent skill library with search/status filters, details, test, manual edit, agent edit, and deprecate actions. **Edit with agent** opens a focused chat in the skill detail view. Follow-up prompts revise the previous proposal; the UI shows changed fields as before/after diffs. Nothing is saved until the user applies the proposal. Python/hybrid revisions are validated with the displayed JSON inputs before the next version is written; a failed/unavailable validation leaves the approved version unchanged. Runner has no lifecycle editor; it focuses on task chat, tool activity, and approved skill use.
+Foundry additionally displays draft cards with editable fields, test input, test history, feedback/revision controls, reject, and accept actions, and provides the persistent skill library with search/status filters, details, test, manual edit, agent edit, deprecate, and deprecated-skill deletion actions. Deleting a deprecated skill requires confirmation and removes its versions, execution records, and approved files while retaining a deletion audit event. **Edit with agent** opens a focused chat in the skill detail view. Follow-up prompts revise the previous proposal; the UI shows changed fields as before/after diffs. Nothing is saved until the user applies the proposal. Python/hybrid revisions are validated with the displayed JSON inputs before the next version is written; a failed/unavailable validation leaves the approved version unchanged. Runner has no lifecycle editor; it focuses on task chat, tool activity, and approved skill use.
 
 The browser does not persist conversations in local storage, cookies, or SQLite. It retains current DOM state only until refresh/clear; drafts live server-side in memory until restart or disposition.
 
@@ -349,7 +352,7 @@ The default suite mocks provider and Docker subprocess boundaries; it requires n
 - **Process state:** Chat messages and drafts are global and volatile. Multiple users or Uvicorn workers would have isolated but unsynchronized state.
 - **Skill trust:** Only reviewed/approved skill Markdown is loaded. Skill instructions and tool results remain untrusted input to the model. Python source runs through the configured backend. Docker mode has container restrictions; local mode runs with the current user's permissions and is not isolated.
 - **Audit scope:** Lifecycle changes and sandbox executions attempted through either backend are recorded; provider prompts/responses and chat transcripts are not persisted to SQLite.
-- **Retention:** SQLite records and approved skill files persist until manually removed. There is no retention or deletion policy interface yet.
+- **Retention:** SQLite records and approved skill files persist until manually removed or a deprecated skill is deleted from Foundry.
 - **Error boundaries:** Provider/model setup and invocation errors are surfaced to the chat stream. A provider can still reject unsupported model features or return incompatible payloads.
 
 ## 12. Known limitations and likely evolution points
