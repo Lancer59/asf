@@ -19,7 +19,7 @@ Copy-Item .env.example .env
 python run.py
 ```
 
-Open http://127.0.0.1:8000 for Skill Foundry, or go directly to http://127.0.0.1:8000/runner for Skill Runner. Foundry manages reusable capabilities; Runner handles general tasks and uses approved skills when relevant. Configure an OpenAI-compatible Chat Completions endpoint, API key, and model from Foundry Settings; both workspaces share the selected profile. Web search is optional and requires `TAVILY_API_KEY`. Never commit `.env`.
+Open http://127.0.0.1:8000 for Skill Foundry, or go directly to http://127.0.0.1:8000/runner for Skill Runner, or http://127.0.0.1:8000/logs for the log dashboard. Foundry manages reusable capabilities; Runner handles general tasks and uses approved skills when relevant. Configure an OpenAI-compatible Chat Completions endpoint, API key, and model from Foundry Settings; both workspaces share the selected profile. Web search is optional and requires `TAVILY_API_KEY`. Never commit `.env`.
 
 ## Skill credentials
 
@@ -28,6 +28,8 @@ Open http://127.0.0.1:8000 for Skill Foundry, or go directly to http://127.0.0.1
 Settings can also switch the active provider to **Azure OpenAI (demo)**. The Azure endpoint, API key, API version, and deployment are stored separately from the normal OpenAI-compatible profile; switching back restores that profile. Azure uses `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_VERSION`, and `AZURE_OPENAI_DEPLOYMENT_NAME`. For newer Azure GPT deployments, the API version can be set to `v1`, which uses the Azure `/openai/v1` endpoint.
 
 The chat header model picker supports multiple OpenAI-compatible and multiple Azure profiles. Use **Connection settings → Add profile** to add one of either type, enter its endpoint, model/deployment and key variable, then save; it appears in the chat picker immediately. You can also edit `ASF_MODELS` in `.env` as a JSON array. When `ASF_MODELS` is set, it is the complete picker list; the app does not add other profiles. For OpenAI-compatible entries use `provider_type: "openai_compatible"`, `base_url`, `model`, and `api_key_env`; for Azure use `provider_type: "azure_openai"`, `endpoint`, `api_version`, `model` (deployment name), and `api_key_env`. Each profile needs its own unique ID. Without `ASF_MODELS`, ASF falls back to the standard OpenAI-compatible and Azure environment settings. Keys stay in their separate environment variables and are never sent to the browser. Restart ASF after editing `.env` directly; changing the active profile takes effect on the next request and persists as `ASF_ACTIVE_MODEL`.
+
+Two optional variables control token limits: `LLM_MAX_TOKENS` sets the maximum completion tokens for general chat calls (code default: `1200`; `.env.example` ships `5000` — override to match your model and cost preference); `ASF_SKILL_DRAFT_MAX_TOKENS` sets the limit for Foundry skill-proposal calls specifically (default: `2400` — increase if complete code proposals are truncated). Two display-label overrides let you rename the legacy profiles in the picker without touching their credentials: `ASF_OPENAI_MODEL_LABEL` and `ASF_AZURE_MODEL_LABEL`.
 
 Open **Connection settings** to choose a profile and edit its label, provider type, endpoint, model/deployment, API version, and API key environment-variable name. Enter a new key only when you want to change it; leave the key field blank to keep the saved key. This also lets you fix a profile that points at Azure but was marked as a generic OpenAI-compatible endpoint.
 
@@ -77,16 +79,29 @@ The lifecycle API is rooted at `/api/skills`; interactive API documentation is a
 
 ## Python skills and isolation
 
-Python skill execution is configured with `ASF_SANDBOX_BACKEND` in `.env`. Set it to `docker` (default) to run in a constrained container on Docker's default network, or `local` to run in a separate Python process on your Windows laptop. Local mode can use installed Windows programs such as PowerShell and Windows APIs, and Python skills can make outbound API calls. It is not isolated: skill code has the file, program, and network permissions of your Windows account. Use local mode only for code you trust. Restart ASF after changing the setting. Both modes enforce a 15-second timeout; Docker also applies container resource and filesystem restrictions. Skill dependencies are not installed automatically, so the selected Python environment must already provide any imported packages.
+Python skill execution is configured with `ASF_SANDBOX_BACKEND` in `.env`. Set it to `docker` (default) to run in a constrained container on Docker's default network, or `local` to run in a separate Python process on your Windows laptop. Local mode can use installed Windows programs such as PowerShell and Windows APIs, and Python skills can make outbound API calls. It is not isolated: skill code has the file, program, and network permissions of your Windows account; API secrets from the parent process are not inherited, but the child process otherwise runs with your account's access. Use local mode only for code you trust. Restart ASF after changing the setting. Both modes enforce a 15-second timeout; Docker also applies container resource and filesystem restrictions. Skill dependencies are not installed automatically, so the selected Python environment must already provide any imported packages.
 
 ## Layout
 
 ```text
 asf/
-  app.py, agent.py, skills.py, run.py
-  templates/index.html       # Skill Foundry
-  templates/runner.html      # Skill Runner
-  static/app.js, runner.js, styles.css
+  app.py              # FastAPI routes, provider config, conversation state
+  agent.py            # Foundry and Runner agent setup, tools, event translation
+  skills.py           # Skill lifecycle, SQLite, sandbox execution
+  llm_provider.py     # Model profile system, LangChain client factory
+  observability.py    # Logging, rotating file handler, request-ID middleware
+  run.py              # Entry point: sets cwd, checks deps, starts Uvicorn
+  credentials.json             # Named credential placeholders (shared, committed)
+  credentials.local.json       # Local credential values (Git-ignored)
+  credentials.local.example.json  # Template — copy and fill in real values
+  templates/index.html         # Skill Foundry UI shell
+  templates/runner.html        # Skill Runner UI shell
+  templates/logs.html          # Log dashboard page
+  static/app.js                # Foundry API client and Markdown renderer
+  static/runner.js             # Runner API client
+  static/styles.css            # Shared styles
+  static/theme.js              # Dark/light theme toggle (persisted to localStorage)
+  static/asf-mark.svg          # Application logo
   skills/approved/<slug>/SKILL.md
   data/skills.sqlite
   doc/technical_readme.md, change_proposal.md

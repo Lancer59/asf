@@ -60,11 +60,19 @@ This topology is designed for a single local user. It currently has no authentic
 | `app.py` | FastAPI app, provider configuration, workspace pages and role-specific chat SSE/clear routes, skill and draft routes, process-local conversation histories. |
 | `agent.py` | Shared model setup plus Foundry/Runner-specific prompts and tools, approved-skill execution adapter, model event translation. |
 | `skills.py` | SQLite setup and queries, draft creation, promotion/versioning, audit history, approved skill filesystem, configurable sandbox execution. |
+| `llm_provider.py` | Environment-driven model profile system; builds LangChain model clients for chat and skill-revision calls. |
+| `observability.py` | Logging configuration, rotating file handler, ASGI request-ID middleware, and log-file enumeration. |
 | `templates/index.html` | Skill Foundry UI shell and dialogs. |
 | `templates/runner.html` | Independent Skill Runner UI shell. |
+| `templates/logs.html` | Log dashboard page: file selector, parsed log viewer, metrics summary, and downloadable HTML snapshot. |
 | `static/app.js` | Foundry API client, message rendering, SSE reader, activity display, skill library and review interactions. |
 | `static/runner.js` | Runner API client, message rendering, SSE reader, and task activity display. |
 | `static/styles.css` | UI presentation and responsive styles. |
+| `static/theme.js` | Dark/light theme toggle; persists the user's choice to `localStorage` with graceful fallback. |
+| `static/asf-mark.svg` | Application logo used in the browser tab and welcome screen of both workspaces. |
+| `credentials.json` | Named credential placeholders shared across skills. Defines names and placeholder values; actual values are not stored here. |
+| `credentials.local.json` | Git-ignored local override supplying actual credential values by name. Applied on top of `credentials.json` at sandbox runtime. |
+| `credentials.local.example.json` | Example template for `credentials.local.json`; copy and fill in real values to supply credentials to skills. |
 | `skills/approved/<slug>/SKILL.md` | Agent Skills-compatible instructions plus purpose, input, output, and executable contracts. |
 | `skills/approved/<slug>/skill.py` | Optional Python implementation stored for approved Python/hybrid skills. |
 | `data/skills.sqlite` | Persistent skill records, versions, audit entries, and execution records. |
@@ -106,7 +114,11 @@ This topology is designed for a single local user. It currently has no authentic
 | `OPENAI_COMPAT_BASE_URL` | Compatibility alias for base URL. | Read if `OPENAI_BASE_URL` is absent. |
 | `OPENAI_COMPAT_API_KEY` | Compatibility alias for API key. | Read if `OPENAI_API_KEY` is absent. |
 | `LLM_MODEL` | Provider model identifier. | `gpt-4o-mini`. |
-| `GROQ_API_KEY` | Legacy provider key fallback. | If used without an explicit base URL/key, code selects Groq's OpenAI-compatible URL. |
+| `LLM_MAX_TOKENS` | Maximum completion tokens for general chat calls. | Code default: `1200`. `.env.example` ships `5000`; override in `.env` to match your model's capability and cost preference. |
+| `ASF_SKILL_DRAFT_MAX_TOKENS` | Maximum completion tokens used specifically for Foundry skill-proposal calls. | `2400`. Set higher if complete code proposals are truncated; set lower to reduce per-draft cost. |
+| `ASF_OPENAI_MODEL_LABEL` | Display label override for the legacy OpenAI-compatible profile in the model picker. | Defaults to `OpenAI-compatible · <LLM_MODEL>`. |
+| `ASF_AZURE_MODEL_LABEL` | Display label override for the legacy Azure OpenAI profile in the model picker. | Defaults to `Azure OpenAI · <AZURE_OPENAI_DEPLOYMENT_NAME>`. |
+| `GROQ_API_KEY` | Legacy provider key fallback. | If used without an explicit base URL/key, code selects Groq's OpenAI-compatible URL. Requires the standard OpenAI-compatible path; there is no separate `langchain-groq` dependency. |
 | `ASF_LLM_PROVIDER` | Active provider profile. | `openai_compatible` by default; choose `azure_openai` for Azure demos. |
 | `AZURE_OPENAI_API_KEY` | Azure resource key. | Kept separate from `OPENAI_API_KEY`; never returned by configuration API. |
 | `AZURE_OPENAI_ENDPOINT` | Azure resource endpoint. | Defaults to the endpoint supplied in `.env.example`. |
@@ -151,7 +163,7 @@ Use `LOG_LEVEL=DEBUG` for more detailed metadata, or `ASF_LOG_FILE=` to disable 
 6. On successful proposal creation, the tool returns the stored draft ID. `stream_agent` extracts that ID; the app retrieves that exact ID from `skills.DRAFTS`, emits it as a draft payload, runs one critique, appends the assistant reply to Foundry history, and emits `done`. Runner emits its reply and activity to Runner's history only.
 7. The browser reads the response stream, renders tokens as they arrive, and retains activity events in an expandable panel attached to that assistant message. Foundry uses a two-pane layout: transcript and composer on the left, persistent draft editor, first-pass critique, tests, and revisions on the right. Narrow viewports stack the panes.
 
-The client implements a small Markdown renderer for headings, paragraphs, lists, fenced code, tables, emphasis, inline code, and links. Text and HTML-sensitive content are escaped before insertion. This is a purpose-built subset, not a full CommonMark implementation.
+The client implements a Markdown renderer for headings, paragraphs, ordered and unordered lists, fenced code blocks, tables, bold, italic, inline code, and links. `runner.js` uses a simpler subset covering fenced code, inline code, bold, and paragraph splits. Text and HTML-sensitive content are escaped before insertion. These are purpose-built subsets, not full CommonMark implementations.
 
 #### SSE event contract
 
@@ -181,7 +193,7 @@ Foundry session state allows one clarification exchange: if the agent asks a que
 
 `agent.create_agent()` returns a configuration error if no provider key is present. Otherwise it:
 
-1. Instantiates `ChatOpenAI` with model, API key, temperature zero, and a bounded `max_tokens` setting.
+1. Instantiates `ChatOpenAI` (or `AzureChatOpenAI` for dated Azure API versions) with model, API key, and a bounded completion-token limit. For standard models, `temperature=0` and `max_tokens` are set. For reasoning models whose name starts with `gpt-5`, `o1`, `o3`, or `o4`, `temperature` is omitted and `max_completion_tokens` is used instead.
 2. Applies the configured compatible endpoint URL (or the legacy Groq fallback).
 3. Instantiates Tavily only when `TAVILY_API_KEY` is present.
 4. Registers workspace-specific tools. Foundry can list approved skill metadata and prepare a draft; Runner can list and execute approved skills. Either role gets web search only when configured.
@@ -256,13 +268,13 @@ Promotion writes the approved Markdown/code files before persisting SQLite recor
 
 ## 7. Python skill sandbox
 
-The project-level `credentials.json` defines names and placeholder values for reusable skill credentials. `credentials.local.json` is an optional, Git-ignored local override containing actual values. At test and approved execution time, `skills.test_code()` loads the mappings and makes them available in the isolated runner as `get_credential(name)` and `CREDENTIALS`. Values matching the `THIS_IS_A_` placeholder convention are treated as unconfigured. Missing names raise a clear `KeyError` inside the skill. Skill source, input contracts, and tests should store credential names/references only; choose Basic Auth, bearer tokens, API key headers, or another requested method in the skill implementation.
+The project-level `credentials.json` defines names and placeholder values for reusable skill credentials. `credentials.local.json` is an optional, Git-ignored local override containing actual values. At test and approved execution time, `skills.test_code()` loads both files in order — `credentials.json` first, then `credentials.local.json` on top — merging their `credentials` entries by name. Each entry may supply a value via a `value` field (checked first) or a `placeholder` field; plain string entries are also accepted. Values that start with `THIS_IS_A_` are treated as unconfigured and skipped. The resolved map is passed into the isolated runner as `get_credential(name)` and `CREDENTIALS`. Missing names raise a clear `KeyError` inside the skill. Skill source, input contracts, and tests should store credential names/references only; choose Basic Auth, bearer tokens, API key headers, or another requested method in the skill implementation.
 
-`ASF_SANDBOX_BACKEND` selects the execution backend (`docker` or `local`; default `docker`). Both modes run skill source in a child process, invoke the synchronous `run(inputs)` entry point, capture its return value and prints, enforce a 15-second timeout, validate a JSON-serializable result, hash the source, and record attempted executions in SQLite.
+`ASF_SANDBOX_BACKEND` selects the execution backend (`docker` or `local`; default `docker`). Both modes run skill source in a child process, invoke the synchronous `run(inputs)` entry point, capture its return value and prints, enforce a 15-second timeout, validate a JSON-serializable result, hash the source, and record attempted executions in SQLite. Setting any other value results in a configuration error; the UI displays a warning and blocks test execution until a valid backend is configured.
 
 Docker mode writes the source and inputs under `data/sandbox`, then invokes `python:3.12-alpine` with Docker's default network, a read-only root/source mount, non-root UID, memory/CPU/process limits, dropped Linux capabilities, no-new-privileges, and a restricted temporary filesystem. Docker Desktop/Engine must be installed and available; the image must be present or obtainable by Docker.
 
-Local mode starts the selected application Python executable with isolated Python startup (`-I`) in a child process on the Windows host. It supports installed Windows programs such as PowerShell and Windows APIs, plus packages already installed in that Python environment. The child receives a limited set of Windows runtime environment variables rather than inherited API credentials. It still runs with the current Windows account's file, program, and network permissions and is not a security sandbox. Use it only for code you trust. Set `ASF_SANDBOX_BACKEND=local` in `.env` and restart ASF to use it. The UI identifies the active mode and warns when local mode is selected.
+Local mode starts the selected application Python executable with isolated Python startup (`-I`) in a child process on the Windows host. It supports installed Windows programs such as PowerShell and Windows APIs, plus packages already installed in that Python environment. The child receives a limited allowlist of Windows runtime environment variables (`PATH`, `PATHEXT`, `SYSTEMROOT`, `WINDIR`, `COMSPEC`, `TEMP`, `TMP`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `PROGRAMDATA`, `PROGRAMFILES`, `PROGRAMFILES(X86)`, `HOMEDRIVE`, `HOMEPATH`, `USERNAME`, `USERDOMAIN`) rather than inheriting API secrets from the parent process. It still runs with the current Windows account's file, program, and network permissions and is not a security sandbox. Use it only for code you trust. Set `ASF_SANDBOX_BACKEND=local` in `.env` and restart ASF to use it. The UI identifies the active mode and warns when local mode is selected.
 
 Both backends can make outbound network requests when host policy permits them. User-provided URLs still need validation, and skills should not return secrets. Neither backend installs proposal dependencies automatically. Docker provides stronger process/filesystem restrictions but has not had a formal security review; local mode prioritizes host compatibility over isolation.
 ## 8. HTTP API surface
@@ -274,10 +286,14 @@ Payload models are declared in `app.py`. FastAPI/Pydantic performs JSON parsing 
 | `GET /` | Render the single-page app shell. |
 | `GET /foundry` | Render Skill Foundry; same page as `/`. |
 | `GET /runner` | Render the separate Skill Runner page. |
+| `GET /logs` | Render the log dashboard page. |
 | `GET /api/config` | Return provider/search configured flags, endpoint/model display values, selected sandbox backend/warning, and Docker availability. Does not reveal keys. |
 | `PUT /api/config/provider` | Validate and persist endpoint URL, API key, and model. |
+| `PUT /api/config/model` | Select an active model profile by ID. Rejects unknown or unconfigured profiles. |
 | `PUT /api/config/model-profile` | Update an existing custom `ASF_MODELS` entry and optionally its separately stored API key. |
 | `POST /api/config/model-profile` | Add a custom OpenAI-compatible or Azure profile to `ASF_MODELS`. |
+| `GET /api/logs` | List available log files (active and rotated), sorted newest first. |
+| `GET /api/logs/{filename}` | Read and parse up to 10,000 lines from a named log file; returns structured log entries and a full-file aggregated metrics summary. |
 | `POST /api/foundry/chat/stream` | Accept `{message}` and stream Foundry activity and response over SSE. |
 | `POST /api/runner/chat/stream` | Accept `{message}` and stream Runner activity and response over SSE. |
 | `POST /api/foundry/chat/clear` | Clear only Foundry's process-local conversation. |
@@ -311,14 +327,20 @@ Applying a proposal uses `PATCH /api/skills/{slug}` with `{ "content": ..., "inp
 
 `static/app.js` and `static/runner.js` are dependency-free clients for their respective workspaces. Both:
 
-- Sends JSON requests through a helper that converts non-2xx responses to UI errors.
-- Reads the SSE response body with `ReadableStream.getReader()` and a `TextDecoder`; it splits frames on blank lines and parses `data:` frames as JSON.
-- Appends streamed response text using the local Markdown formatter.
-- Shows a small animated, accessible work-status bot while a response is being prepared; its short status text changes as progress and tool events arrive, then disappears when the answer completes (or remains with an error state on failure).
-- Displays model/tool activity in a collapsed-by-default expandable `<details>` panel on the relevant assistant response. Tool inputs and clipped outputs are rendered as escaped text, and verbose skill proposal payloads are summarized in the activity view.
+- Send JSON requests through a helper that converts non-2xx responses to UI errors.
+- Read the SSE response body with `ReadableStream.getReader()` and a `TextDecoder`; split frames on blank lines and parse `data:` frames as JSON.
+- Append streamed response text using a local Markdown formatter.
+- Show a small animated, accessible work-status bot while a response is being prepared; its short status text changes as progress and tool events arrive, then disappears when the answer completes (or remains with an error state on failure).
+- Display model/tool activity in a collapsed-by-default expandable `<details>` panel on the relevant assistant response. Tool inputs and clipped outputs are rendered as escaped text, and verbose skill proposal payloads are summarized in the activity view.
 - Keep the selected model profile in sync through the shared configuration API and clear only their own server-side volatile transcript.
 
+The two Markdown formatters are not equivalent. `app.js` supports headings, paragraphs, ordered and unordered lists, fenced code blocks, tables, bold, italic, inline code, and links. `runner.js` uses a simpler subset: fenced code blocks, inline code, bold, and paragraph splits only. Neither is a full CommonMark implementation; both escape HTML-sensitive characters before insertion.
+
+`static/theme.js` provides a dark/light theme toggle for both workspaces. The user's choice is persisted to `localStorage` with graceful fallback when storage is unavailable.
+
 Foundry additionally displays draft cards with editable fields, test input, test history, feedback/revision controls, reject, and accept actions, and provides the persistent skill library with search/status filters, details, test, manual edit, agent edit, deprecate, and deprecated-skill deletion actions. Deleting a deprecated skill requires confirmation and removes its versions, execution records, and approved files while retaining a deletion audit event. **Edit with agent** opens a focused chat in the skill detail view. Follow-up prompts revise the previous proposal; the UI shows changed fields as before/after diffs. Nothing is saved until the user applies the proposal. Python/hybrid revisions are validated with the displayed JSON inputs before the next version is written; a failed/unavailable validation leaves the approved version unchanged. Runner has no lifecycle editor; it focuses on task chat, tool activity, and approved skill use.
+
+The log dashboard (`/logs`, served by `templates/logs.html`) is a third browser-facing workspace. It lists available and rotated log files, selects the newest by default, and displays up to 10,000 of the most recent lines from the selected file. A metrics summary aggregates HTTP request counts, agent runs, model calls, token usage, and per-tool call/failure counts across the full selected file. **Download HTML snapshot** exports the loaded lines and the full-file AI summary to a standalone HTML file; that file includes a notice that the data was generated from local logs and may be incomplete or rotated, and is diagnostic output rather than authoritative audit evidence. The dashboard accepts a request ID in a search field to filter log lines by correlation ID.
 
 The browser does not persist conversations in local storage, cookies, or SQLite. It retains current DOM state only until refresh/clear; drafts live server-side in memory until restart or disposition.
 

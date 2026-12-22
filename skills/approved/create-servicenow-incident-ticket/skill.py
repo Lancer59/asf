@@ -3,7 +3,7 @@ import urllib.request
 import urllib.error
 from credentials import get_credential
 
-INSTANCE_URL = "https://dev439559.service-now.com"
+INSTANCE_URL = "https://dev491980.service-now.com"
 API_PATH = "/api/now/table/incident"
 
 

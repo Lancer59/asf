@@ -16,7 +16,7 @@ Inputs:
 
 Behavior:
 1. Read the ServiceNow username from the SNOW_UNAME credential and password from the SNOW_PWORD credential.
-2. Send an authenticated POST request to https://dev439559.service-now.com/api/now/table/incident.
+2. Send an authenticated POST request to https://dev491980.service-now.com/api/now/table/incident.
 3. Include the provided short_description and priority in the JSON request body.
 4. Return a JSON object containing success status, HTTP status code, and selected incident fields when successful.
 5. Return an error object when the API request fails or credentials are unavailable.
